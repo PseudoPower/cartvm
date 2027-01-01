@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.16)
+project(cartvm C)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+    set(CARTVM_TOP_LEVEL ON)
+else()
+    set(CARTVM_TOP_LEVEL OFF)
+endif()
+
+option(CARTVM_RVC "Support compressed instructions" ON)
+option(CARTVM_BUILD_TESTS "Build the tests" ${CARTVM_TOP_LEVEL})
+option(CARTVM_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(CARTVM_FUZZER "Build the libFuzzer target; needs Clang" OFF)
+set(CARTVM_RISCV_CC "" CACHE STRING "RV32 bare-metal GCC; enables the tests that run compiled code")
+set(CARTVM_RISCV_TESTS "" CACHE PATH "Checkout of riscv-software-src/riscv-tests; needs CARTVM_RISCV_CC")
+
+if(CARTVM_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+add_library(cartvm STATIC src/cartvm.c include/cartvm.h)
+target_include_directories(cartvm PUBLIC include)
+set_target_properties(cartvm PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+if(NOT CARTVM_RVC)
+    target_compile_definitions(cartvm PUBLIC CVM_ENABLE_RVC=0)
+endif()
+
+if(CARTVM_TOP_LEVEL)
+    set(CARTVM_WARNINGS -Wall -Wextra -Werror -Wpedantic -Wshadow -Wconversion)
+    target_compile_options(cartvm PRIVATE ${CARTVM_WARNINGS} -Wframe-larger-than=256)
+endif()
+if(CARTVM_SANITIZE)
+    target_compile_options(cartvm PUBLIC -fsanitize=address,undefined -fno-sanitize-recover=all
+                                         -fno-omit-frame-pointer -Wno-frame-larger-than)
+    target_link_options(cartvm PUBLIC -fsanitize=address,undefined)
+endif()
+
+if(CARTVM_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()

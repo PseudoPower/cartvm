@@ -1,0 +1,69 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # enables pipefail
+
+env:
+  RISCV_TESTS_COMMIT: 7cd98fb4c6c96ef2b9c98f232a3538d444eb089e
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: gcc, os: ubuntu-latest, cc: gcc, riscv: true }
+          - { name: clang, os: ubuntu-latest, cc: clang, riscv: true }
+          - { name: sanitizers, os: ubuntu-latest, cc: clang, riscv: true, flags: "-DCARTVM_SANITIZE=ON" }
+          - { name: no-rvc, os: ubuntu-latest, cc: gcc, riscv: true, flags: "-DCARTVM_RVC=OFF" }
+          - { name: macos, os: macos-latest, cc: clang, riscv: false }
+    name: test (${{ matrix.name }})
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fetch the RISC-V compiler and riscv-tests
+        if: matrix.riscv
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy gcc-riscv64-unknown-elf
+          git init -q "$RUNNER_TEMP/riscv-tests"
+          cd "$RUNNER_TEMP/riscv-tests"
+          git fetch -q --depth 1 https://github.com/riscv-software-src/riscv-tests.git "$RISCV_TESTS_COMMIT"
+          git checkout -q FETCH_HEAD
+          echo "RISCV_FLAGS=-DCARTVM_RISCV_CC=riscv64-unknown-elf-gcc -DCARTVM_RISCV_TESTS=$PWD" >> "$GITHUB_ENV"
+      - run: cmake -S . -B build -DCMAKE_C_COMPILER=${{ matrix.cc }} ${{ matrix.flags }} $RISCV_FLAGS 2>&1 | tee ci.log
+      - run: cmake --build build -j 2>&1 | tee ci.log
+      - run: ctest --test-dir build --no-tests=error --output-on-failure 2>&1 | tee ci.log
+      - name: Report the host cost per guest instruction
+        if: matrix.riscv
+        run: ctest --test-dir build -R '^(workload|nested)$' -V | grep instructions
+      - name: Annotate failures
+        if: failure()
+        run: grep -iE 'error|failed|FAIL' ci.log | head -20 | sed 's/^/::error::/'
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: cmake -S . -B build -DCMAKE_C_COMPILER=clang -DCARTVM_SANITIZE=ON -DCARTVM_FUZZER=ON
+      - run: cmake --build build -j
+      - run: ./build/tests/cartvm_fuzzer -max_total_time=120 -max_len=2048 -print_final_stats=1
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-failure
+          path: |
+            crash-*
+            timeout-*
+            oom-*
