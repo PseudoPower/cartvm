@@ -1,6 +1,6 @@
 # cartvm 设计
 
-> 状态：V1（解释器库）已实现，第 6–8 节尚未实现。日期：2026-12-31。
+> 状态：V1（解释器库）和 V2（第 6–8 节，位于 CartOS 仓库）已实现，尚未在真机上测速。日期：2026-12-31。
 >
 > 本文定义 RV32 解释器 cartvm，以及 CartOS 用它运行 `.cart` 应用时的内存布局、调用接口、文件格式和工具链。CartOS 一侧的约定以其 [架构设计](https://github.com/PseudoPower/cartos/blob/main/docs/design.md) 和 [宿主接口](https://github.com/PseudoPower/cartos/blob/main/core/include/cart_host.h) 为准。
 
@@ -195,7 +195,7 @@ void       *cvm_write_ptr(const cvm_t *vm, uint32_t addr, uint32_t len);
 
 适配层把事件复制到事件副本区，将 `sp` 设为栈顶，`a0` 设为事件地址（`MORE` 之后再次调用时为 0），`pc` 设为文件头中的入口，其余寄存器清零。SDK 的入口代码取得应用状态地址，调用 `on_event(state, ev)`，再用 0 号调用交回结果。
 
-应用仍只提供 `state_bytes` 和 `on_event`。现有类型 `cart_native_app_entry_t` 将由两种形态共用，V2 中改名为 `cart_app_entry_t`。使用者都在 CartOS 仓库内，不保留旧名。
+应用仍只提供 `state_bytes` 和 `on_event`。该类型名为 `cart_app_entry_t`，由两种形态共用。
 
 ### 6.3 执行与续跑
 
@@ -303,11 +303,12 @@ CRC32 统一采用 IEEE 多项式（与 zlib 相同）。
 | 对象 | 要求 |
 |---|---|
 | 文件头 | `magic`、`format_ver`、`header_size` 正确，保留字段为 0，`header_crc` 正确 |
-| `file_size` | 普通文件须等于实际长度。Flash 分区的容量可以更大 |
+| `file_size` | 等于最后一段的末尾。普通文件还须等于实际长度，Flash 分区的容量可以更大 |
 | `isa_flags` | 宿主未启用压缩指令而文件需要时，报告 `CART_PF_LOAD_ERROR` 和 `CART_ERR_VERSION` |
 | 段表 | 满足 §7.2 的顺序和位置，全部位于 `file_size` 之内 |
 | `MANIFEST` | 不超过 4,096 B，在分配内存之前检查。现有字段最多约 1.2 KB |
 | `RO` | 不为空，不超过 256 MiB |
+| `DATA` | 有此段时不为空 |
 | `entry` | 按指令集要求对齐，且位于 `RO` 内 |
 | `stack_bytes` | 大于 0，为 16 的倍数 |
 | `ram_bytes` | 不超过 256 MiB，且不小于 `stack_bytes + 96 + DATA 长度` |
@@ -319,7 +320,7 @@ CRC32 统一采用 IEEE 多项式（与 zlib 相同）。
 | 阶段 | 读取与检查 |
 |---|---|
 | 预检，旧应用仍在运行 | 读入文件头、段表和 `MANIFEST`，完成 §7.4 的检查，再交给 Core 统一预检。保留文件头和段表，最多 192 B |
-| 加载，旧应用已卸载 | 读入从文件开头到 `DATA`（没有则到 `RO`）末尾的全部内容。文件头和段表须与预检时**逐字节相同**，再核对 `MANIFEST`、`RO` 和 `DATA` 的 CRC |
+| 加载，旧应用已卸载 | 读入从文件开头到 `DATA`（没有则到 `RO`）末尾的全部内容。文件头和段表须与预检时**逐字节相同**，再核对 `MANIFEST`、`RO` 和 `DATA` 的 CRC，以及段间填充为零。每次最多处理 16 KiB，不长时间占用主循环 |
 
 加载器把这段连续内容借给执行器。复制到内存时，它的长度就是 `image_bytes`。位于可映射 Flash 中时原地使用，加载器报告 `is_xip = true` 和 `image_bytes = 0`，文件在 Flash 中的起始地址须按 4 字节对齐。两种情况使用同一个文件。
 
@@ -337,7 +338,7 @@ C 源码 ──▶ .o ──▶ app.elf ──▶ app.cart ──▶ cartos chec
 
 **编译器首选 ESP GCC**，它自带 RV32 运行库，已用于上文的试链接。LLVM 发行包不一定带 RV32 裸机运行库，以后在 CI 中加入，用来发现只适用于一种编译器的代码。
 
-编译和链接都使用 `-march=rv32imc_zicsr_zifencei -mabi=ilp32 -ffreestanding`。**扩展名不能省略**：ESP GCC 遇到 `-march=rv32imc` 时找不到对应的运行库，会改用带硬件浮点和 CSR 指令的默认版本，应用用到浮点运算时就会执行非法指令。此外加上 `-ffunction-sections -fdata-sections` 和 `-Wl,--gc-sections` 去掉无用代码。再加上 `-mno-strict-align -mtune=size`，使非对齐的 32 位读写只用一条指令。两个选项须同时使用，ESP GCC 15.2 单独用前者没有效果。
+编译和链接都使用 `-march=rv32imc_zicsr_zifencei -mabi=ilp32 -ffreestanding`。**扩展名不能省略**：ESP GCC 遇到 `-march=rv32imc` 时找不到对应的运行库，会改用带硬件浮点和 CSR 指令的默认版本，应用用到浮点运算时就会执行非法指令。此外加上 `-ffunction-sections -fdata-sections` 和 `-Wl,--gc-sections` 去掉无用代码。再加上 `-mno-strict-align -mtune=size`，使非对齐的 32 位读写只用一条指令。两个选项须同时使用，ESP GCC 15.2 单独用前者没有效果。`libgcc` 按路径指定，找不到 RV32IM 或 RV32IMC 版本时配置失败。
 
 **SDK** 提供链接脚本、启动代码、7 个调用桩和内存、字符串函数。`snprintf`、`strtol` 和分配器留到移植 `libweread` 时加入，并须避免引入隐藏的全局状态。
 
@@ -353,7 +354,7 @@ C 源码 ──▶ .o ──▶ app.elf ──▶ app.cart ──▶ cartos chec
 - 读取 ELF 的 `.riscv.attributes`，只接受 `i`、`m`、`c`、`zca`、`zmmul`、`zicsr` 和 `zifencei`，链接脚本须保留该节。后两项来自运行库的编译参数，不代表用到了相应指令。实际用到时，VM 会报非法指令故障。
 - 保证相同输入得到逐字节相同的文件。`build_id` 由内容计算，不含时间和路径。
 
-CMake 函数 `cartos_add_cart` 与现有的 `cartos_add_app` 使用同一份源码。它接收应用入口的符号名，并传给启动代码和打包器。`cartos check` 默认按复制到内存的方式检查 `image_bytes`，可用选项改为原地执行。
+CMake 函数 `cartos_add_cart` 与现有的 `cartos_add_app` 使用同一份源码。它接收应用入口的符号名，并传给启动代码和打包器。`cartos check`（尚未实现）默认按复制到内存的方式检查 `image_bytes`，可用选项改为原地执行。
 
 ## 9. 性能
 
@@ -412,7 +413,7 @@ CartOS 示例配置中，单个事件最多累计执行 100 ms，约合 40–60 
 | 步骤 | 内容 | 完成标志 |
 |---|---|---|
 | V1（已完成） | cartvm 库、指令测试、模糊测试 | 第 10 节前四项通过，其中 `.cart` 文件输入的模糊测试随加载器在 V2 完成 |
-| V2 | 链接脚本、启动代码、打包器、加载器和适配层 | 现有无头测试应用以 `.cart` 形式通过 |
+| V2（已完成） | 链接脚本、启动代码、打包器、加载器和适配层 | 现有无头测试应用以 `.cart` 形式通过，与宿主交换的数据和原生形态逐字节相同 |
 | V3 | 在 470 和 397 上测速 | 得到两种芯片、Flash 与 PSRAM、有无压缩指令的数据，并与 wasm3 对照 |
 | V4 | 移植 `libweread` 的协议部分 | 在事件时限内处理真实大小的响应 |
 

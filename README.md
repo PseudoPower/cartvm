@@ -4,7 +4,7 @@ cartvm 是一个可嵌入的 RV32IMC 解释器，用来在 ESP32、macOS 和 Lin
 
 它的首个使用者是 [CartOS](https://github.com/PseudoPower/cartos)，用于运行 `.cart` 应用。cartvm 本身不了解 CartOS。
 
-**当前状态：解释器库（V1）已完成，尚未在真机上测速。** `.cart` 加载器、SDK 和打包器还没有开始。见 [cartvm 设计](docs/2026-12-31-cartvm-design.md)。
+**当前状态：解释器库已完成，尚未在真机上测速。** `.cart` 的加载器、SDK 和打包器在 CartOS 仓库中，用法见其 [`sdk/cart/README.md`](https://github.com/PseudoPower/cartos/blob/main/sdk/cart/README.md)。设计见 [cartvm 设计](docs/2026-12-31-cartvm-design.md)。
 
 ## 使用
 
