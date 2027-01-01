@@ -55,7 +55,7 @@ static inline void put16(uint8_t *p, uint32_t v)
     else __builtin_memcpy(p, &h, 2);
 }
 
-/* For accesses of at least one byte, so an empty segment never matches. */
+/* len is at least 1, so an empty segment never matches. */
 static inline const uint8_t *load_at(const cvm_t *vm, uint32_t addr, uint32_t len)
 {
     uint32_t off = addr - vm->rw_base;
@@ -73,15 +73,12 @@ static inline uint8_t *store_at(const cvm_t *vm, uint32_t addr, uint32_t len)
 
 const void *cvm_read_ptr(const cvm_t *vm, uint32_t addr, uint32_t len)
 {
-    const void *p = cvm_write_ptr(vm, addr, len);
-    if (p) return p;
-    const uint32_t off = addr - vm->ro_base;
-    return vm->ro && in_range(off, vm->ro_size, len) ? vm->ro + off : NULL;
+    return len ? load_at(vm, addr, len) : NULL;
 }
 
 void *cvm_write_ptr(const cvm_t *vm, uint32_t addr, uint32_t len)
 {
-    return vm->rw ? store_at(vm, addr, len) : NULL;
+    return len ? store_at(vm, addr, len) : NULL;
 }
 
 static uint32_t mul_div(uint32_t op, uint32_t a, uint32_t b)

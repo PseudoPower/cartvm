@@ -321,19 +321,41 @@ static void test_pointers(void)
     CHECK(cvm_read_ptr(&vm, RO_BASE, 8) == g_code);
     CHECK(cvm_read_ptr(&vm, RW_BASE + 3u, 61) == (uint8_t *)g_data + 3);
     CHECK(cvm_write_ptr(&vm, RW_BASE, 64) == g_data);
-    CHECK(cvm_write_ptr(&vm, RW_BASE + 64u, 0) == (uint8_t *)g_data + 64);
+    CHECK(cvm_write_ptr(&vm, RW_BASE + 63u, 1) == (uint8_t *)g_data + 63);
 
     CHECK(!cvm_write_ptr(&vm, RO_BASE, 1));
-    CHECK(!cvm_read_ptr(&vm, 0, 0) && !cvm_read_ptr(&vm, 0, 1));
+    CHECK(!cvm_read_ptr(&vm, 0, 1));
     CHECK(!cvm_read_ptr(&vm, RO_BASE, 9) && !cvm_read_ptr(&vm, RO_BASE - 1u, 2));
-    CHECK(!cvm_read_ptr(&vm, RW_BASE + 64u, 1) && !cvm_read_ptr(&vm, RW_BASE + 65u, 0));
+    CHECK(!cvm_read_ptr(&vm, RW_BASE + 64u, 1));
     /* A length chosen so that addr + len wraps back into the segment. */
     CHECK(!cvm_read_ptr(&vm, RW_BASE + 8u, 0xfffffffcu));
     CHECK(!cvm_write_ptr(&vm, RW_BASE + 8u, UINT32_MAX));
     CHECK(!cvm_write_ptr(&vm, RW_BASE - 8u, 16));
 
-    const cvm_t empty = { .ro_base = RO_BASE, .rw_base = RW_BASE };
-    CHECK(!cvm_read_ptr(&empty, RO_BASE, 0) && !cvm_write_ptr(&empty, RW_BASE, 0));
+    /* An empty range never yields a pointer, wherever it is. */
+    const uint32_t anywhere[] = { 0, RO_BASE, RO_BASE + 8u, RW_BASE, RW_BASE + 64u, RW_BASE + 65u };
+    for (size_t i = 0; i < sizeof anywhere / sizeof anywhere[0]; i++)
+        CHECK(!cvm_read_ptr(&vm, anywhere[i], 0) && !cvm_write_ptr(&vm, anywhere[i], 0));
+
+    /* A segment that ends exactly at the top of the address space: address 0
+     * follows it, and must stay unmapped. */
+    cvm_t top = vm;
+    top.rw_base = 0u - 64u;
+    CHECK(cvm_write_ptr(&top, 0u - 4u, 4) == (uint8_t *)g_data + 60);
+    for (uint32_t len = 0; len < 3; len++)
+        CHECK(!cvm_read_ptr(&top, 0, len) && !cvm_write_ptr(&top, 0, len));
+    CHECK(!cvm_write_ptr(&top, 0u - 4u, 5) && !cvm_write_ptr(&top, 0u - 1u, 2));
+
+    /* Empty segments, with and without a host pointer. */
+    cvm_t empty = vm;
+    empty.ro_size = empty.rw_size = 0;
+    for (int i = 0; i < 2; i++) {
+        for (uint32_t len = 0; len < 2; len++) {
+            CHECK(!cvm_read_ptr(&empty, RO_BASE, len) && !cvm_read_ptr(&empty, RW_BASE, len));
+            CHECK(!cvm_write_ptr(&empty, RW_BASE, len));
+        }
+        empty.ro = empty.rw = NULL;
+    }
 }
 
 int main(void)

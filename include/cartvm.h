@@ -72,6 +72,10 @@ cvm_stop_t cvm_run(cvm_t *vm, uint32_t max_insns, uint32_t *used);
  * Translate a guest range to host memory, or return NULL unless all of it lies
  * in one segment. Only the writable segment yields a writable pointer. The
  * result has no particular alignment.
+ *
+ * An empty range has no memory to point to, so len 0 always returns NULL.
+ * Callers that accept empty buffers must test for that first, and must not
+ * reject the address: one past the end of a segment is valid there in C.
  */
 const void *cvm_read_ptr(const cvm_t *vm, uint32_t addr, uint32_t len);
 void       *cvm_write_ptr(const cvm_t *vm, uint32_t addr, uint32_t len);
