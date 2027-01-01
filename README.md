@@ -44,3 +44,7 @@ cmake -S . -B build && cmake --build build && ctest --test-dir build
 | `CARTVM_SANITIZE=ON` | 启用 ASan 和 UBSan |
 | `CARTVM_RVC=OFF` | 去掉压缩指令支持 |
 | `CARTVM_FUZZER=ON` | 构建 libFuzzer 目标 `cartvm_fuzzer`，需要带 libFuzzer 的 Clang |
+
+## 许可证
+
+本仓库以 [MIT 许可证](LICENSE) 发布。
